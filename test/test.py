@@ -1,53 +1,16 @@
 """cocotb tests for the Tiny Tapeout scan-test vehicle."""
+import os
 import random
+import sys
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import FallingEdge
+from cocotb.triggers import FallingEdge, Timer
 
-CHAIN = 17  # scan_in -> b[0..7] -> acc[0..7] -> cy -> scan_out
-HOLD, LOAD, ADD, ROTX = 0, 1, 2, 3
-
-
-class Model:
-    """Bit-accurate model of cut_core, including the injected faults."""
-
-    def __init__(self, fault=0):
-        self.fault = fault
-        self.b = self.acc = self.cy = 0
-
-    def set_state(self, q):
-        self.b, self.acc, self.cy = q & 0xFF, (q >> 8) & 0xFF, (q >> 16) & 1
-
-    def state(self):
-        return self.b | (self.acc << 8) | (self.cy << 16)
-
-    def outputs(self):
-        out = ((self.acc >> 4) ^ self.acc) & 0xF
-        return out | (self.cy << 4) | ((self.acc == 0) << 5)
-
-    def step(self, d, op):
-        b, acc, cy = self.b, self.acc, self.cy
-        b_n, acc_n, cy_n = b, acc, cy
-        if op == LOAD:
-            b_n = ((b << 4) | d) & 0xFF
-        elif op == ADD:
-            c, s = cy, 0
-            for i in range(8):
-                if i == 4 and self.fault == 1:
-                    c = 0
-                ai, bi = (acc >> i) & 1, (b >> i) & 1
-                s |= (ai ^ bi ^ c) << i
-                c = (ai & bi) | (bi & c) | (ai & c)
-            acc_n, cy_n = s, c
-        elif op == ROTX:
-            acc_n = ((((acc << 1) & 0xFF) | ((acc >> 7) ^ cy)) ^ b) & 0xFF
-            cy_n = acc >> 7
-        if self.fault == 2:
-            acc_n |= 0x20
-        if self.fault == 3:
-            b_n &= ~0x40 & 0xFF
-        self.b, self.acc, self.cy = b_n, acc_n, cy_n
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tester"))
+from scan_model import Model, CHAIN, HOLD, LOAD, ADD, ROTX  # noqa: E402
+from fake_board import FakeBoard  # noqa: E402
+import scan_tester  # noqa: E402
 
 
 def drive(dut, d=0, op=HOLD, scan_en=0, scan_in=0):
@@ -168,3 +131,33 @@ async def test_injected_faults(dut):
             detected += cap != good.state()
         dut._log.info(f"fault {fault}: detected by {detected}/200 random scan patterns")
         assert detected > 0, f"fault {fault} escaped every pattern"
+
+
+@cocotb.test()
+async def test_demo_board_tester_sequence(dut):
+    """Replay the demo-board tester's exact pin sequence against the design.
+
+    tester/scan_tester.py is run on the simulated chip, which records every
+    pin write, clock and read. The same sequence must give the same reads here."""
+    board = FakeBoard()
+    assert scan_tester.run(io=board)
+    await start(dut)
+    reads = 0
+    for op, value in board.trace:
+        if op == "ui":
+            dut.ui_in.value = value
+        elif op == "fault":
+            dut.uio_in.value = value << 6
+        elif op == "clock":
+            await FallingEdge(dut.clk)
+        elif op == "reset":
+            dut.rst_n.value = 0
+            for _ in range(3):
+                await FallingEdge(dut.clk)
+            dut.rst_n.value = 1
+        else:
+            await Timer(1, unit="ns")       # let pin writes settle before sampling
+            got = int(dut.uo_out.value) if op == "uo" else int(dut.uio_out.value) & 0x3F
+            assert got == value, f"{op} read {reads}: design {got:#04x}, tester expected {value:#04x}"
+            reads += 1
+    dut._log.info(f"replayed {len(board.trace)} tester operations, {reads} reads matched")
