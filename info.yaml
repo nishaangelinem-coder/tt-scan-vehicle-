@@ -1,0 +1,50 @@
+# Tiny Tapeout project information
+project:
+  title:        "Scan-test vehicle with injected faults"
+  author:       "M. Nisha Angeline"
+  discord:      ""
+  description:  "Two copies of one datapath, with and without a scan chain, plus selectable stuck-at faults for grading test patterns on silicon"
+  language:     "Verilog"
+  clock_hz:     10000000
+
+  # 1x1 tile is enough: about 340 generic gates, 34 flip-flops
+  tiles: "1x1"
+
+  top_module:  "tt_um_nishaangeline_scan_vehicle"
+
+  source_files:
+    - "project.v"
+    - "cut_core.v"
+
+pinout:
+  # Inputs
+  ui[0]: "d[0]"
+  ui[1]: "d[1]"
+  ui[2]: "d[2]"
+  ui[3]: "d[3]"
+  ui[4]: "op[0]"
+  ui[5]: "op[1]"
+  ui[6]: "scan_en"
+  ui[7]: "scan_in"
+
+  # Outputs (scan copy)
+  uo[0]: "out[0]"
+  uo[1]: "out[1]"
+  uo[2]: "out[2]"
+  uo[3]: "out[3]"
+  uo[4]: "cy"
+  uo[5]: "zero"
+  uo[6]: "scan_out"
+  uo[7]: "match"
+
+  # Bidirectional pins (reference copy outputs, fault select inputs)
+  uio[0]: "ref_out[0]"
+  uio[1]: "ref_out[1]"
+  uio[2]: "ref_out[2]"
+  uio[3]: "ref_out[3]"
+  uio[4]: "ref_cy"
+  uio[5]: "ref_zero"
+  uio[6]: "fault[0]"
+  uio[7]: "fault[1]"
+
+yaml_version: 6
